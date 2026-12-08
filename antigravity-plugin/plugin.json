@@ -1,0 +1,11 @@
+{
+  "name": "release-gate",
+  "displayName": "Northfield Global Release & Marketplace Readiness Gate",
+  "version": "1.0.0",
+  "description": "Mechanically blocks unverified marketplace deploys and submission claims across Shopify, Atlassian Forge, Wix, monday.com, Zendesk, Apify, Firebase/Cloudflare, and Google Play until nf-gate E2E action, sync, and live-probe checks pass.",
+  "suggestedPrompts": [
+    "Run nf-gate full on this workspace and fix every blocking release error",
+    "Probe our live production URL and verify marketplace submission readiness",
+    "Audit embedded iframe actions, webhooks, and DB schema parity"
+  ]
+}

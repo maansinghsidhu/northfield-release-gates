@@ -1,0 +1,24 @@
+{
+  "northfield-release-gate": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "run_command|write_file|edit_file|replace_file_content|multi_replace_file_content",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python ./scripts/release_gate_hook.py pre_tool",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python ./scripts/release_gate_hook.py stop",
+        "timeout": 10
+      }
+    ]
+  }
+}
