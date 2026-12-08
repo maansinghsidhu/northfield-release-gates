@@ -1,0 +1,18 @@
+{
+  "name": "northfield-release-gates",
+  "version": "1.0.0",
+  "description": "Global Release & Marketplace Readiness Gate CLI and reusable CI workflows for Northfield Software LTD",
+  "type": "module",
+  "bin": {
+    "nf-gate": "./bin/nf-gate.mjs"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "playwright": "^1.52.0"
+  }
+}

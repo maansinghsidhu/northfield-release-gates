@@ -1,0 +1,5 @@
+node_modules/
+.release-gate/
+coverage/
+*.log
+.DS_Store
