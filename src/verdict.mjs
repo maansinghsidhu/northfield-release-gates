@@ -98,6 +98,26 @@ export function verifyVerdict(
     return { ok: false, reason: `Overall verdict status is '${verdict.status}' (expected PASS).`, verdict };
   }
 
+  const gates = verdict.gates || {};
+  if (gates.audit !== "PASS" || gates.build !== "PASS") {
+    return {
+      ok: false,
+      reason: `Incomplete gate execution (audit=${gates.audit || "MISSING"}, build=${gates.build || "MISSING"}). Run 'nf-gate full' (audit-only or --skip-build verdicts cannot authorize deploys).`,
+      verdict,
+    };
+  }
+  const CrawlRequiredSurfaces = new Set(["shopify", "web-firebase", "monday", "wix", "zendesk", "atlassian-forge", "node-web"]);
+  const needsCrawl = requiredSurface
+    ? CrawlRequiredSurfaces.has(requiredSurface)
+    : Object.entries(verdict.surfaces || {}).some(([s, st]) => st === "PASS" && CrawlRequiredSurfaces.has(s));
+  if (needsCrawl && gates.crawl !== "PASS") {
+    return {
+      ok: false,
+      reason: `Runtime Playwright crawl gate was '${gates.crawl || "MISSING"}' (expected PASS). Run 'nf-gate full'.`,
+      verdict,
+    };
+  }
+
   const ageMs = Date.now() - Number(verdict.epochMs || 0);
   if (!Number.isFinite(ageMs) || ageMs > maxAgeMs) {
     return { ok: false, reason: `Verdict is expired (${Math.round(ageMs / 60000)}m old). Re-run 'nf-gate full'.`, verdict };

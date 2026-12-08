@@ -64,6 +64,20 @@ test("release_gate_hook.py matches Node treeFingerprint byte-for-byte, allows gc
   fs.mkdirSync(path.join(appDir, "app", "routes"), { recursive: true });
   fs.writeFileSync(path.join(appDir, "app", "routes", "app.tsx"), "export default function App() { return null; }\n");
 
+  // 0. An audit-only verdict (where build or crawl was SKIPPED) MUST be rejected by pre_tool!
+  writeVerdict(appDir, {
+    status: "PASS",
+    surfaces: { shopify: "PASS" },
+    gates: { audit: "PASS", build: "SKIPPED", crawl: "SKIPPED" },
+    liveProbe: { status: "PASS", url: "https://myapp-123.us-central1.run.app" },
+  });
+  const auditOnlyBlocked = runHook("pre_tool", {
+    cwd: appDir,
+    toolCall: { name: "run_command", args: { CommandLine: "npx shopify app deploy" } },
+  });
+  assert.equal(auditOnlyBlocked.decision, "deny");
+  assert.match(auditOnlyBlocked.reason, /build|crawl|SKIPPED|full/i);
+
   const nodeFp = computeTreeFingerprint(appDir);
   writeVerdict(appDir, {
     status: "PASS",
@@ -128,6 +142,7 @@ test("release_gate_hook.py enforces hybrid surface isolation and zero-friction S
   writeVerdict(hybridDir, {
     status: "PASS",
     surfaces: { "web-firebase": "PASS", android: "SKIPPED" },
+    gates: { audit: "PASS", build: "PASS", crawl: "PASS" },
   });
 
   const fbAllow = runHook("pre_tool", {

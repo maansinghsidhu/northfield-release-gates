@@ -265,6 +265,26 @@ def check_verdict(repo_dir: Path, required_surface: str | None, require_live_pro
                 f"Overall verdict in {verdict_path} is '{verdict.get('status')}' (expected 'PASS'). Fix all reported errors and re-run `nf-gate full`.",
             )
 
+    gates = verdict.get("gates") or {}
+    if gates.get("audit") != "PASS" or gates.get("build") != "PASS":
+        return (
+            False,
+            f"Partial verdict in {verdict_path} (audit={gates.get('audit')}, build={gates.get('build')}). Audit-only or --skip-build runs cannot authorize production deploys; run `nf-gate full`.",
+        )
+
+    crawl_surfaces = {"shopify", "web-firebase", "monday", "wix", "zendesk", "atlassian-forge", "node-web"}
+    surfaces_map = verdict.get("surfaces") or {}
+    needs_crawl = (
+        required_surface in crawl_surfaces
+        if (required_surface and required_surface != "*")
+        else any(st == "PASS" and s in crawl_surfaces for s, st in surfaces_map.items())
+    )
+    if needs_crawl and gates.get("crawl") != "PASS":
+        return (
+            False,
+            f"Runtime Playwright crawl gate in {verdict_path} is '{gates.get('crawl')}' (expected 'PASS'). Run `nf-gate full`.",
+        )
+
     now_ms = int(time.time() * 1000)
     epoch_ms = int(verdict.get("epochMs") or 0)
     if epoch_ms <= 0 or (now_ms - epoch_ms) > MAX_VERDICT_AGE_MS:
