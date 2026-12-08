@@ -20,22 +20,31 @@ jobs:
         working-directory: ${{ inputs.working-directory }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        with:
-          repository: maansinghsidhu/northfield-release-gates
-          path: .nf-gate-engine
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ inputs.node-version }}
-      - working-directory: .nf-gate-engine
+      - name: Install Northfield Release Gates Engine (Outside Workspace)
+        run: |
+          git clone --depth 1 https://github.com/maansinghsidhu/northfield-release-gates.git "$RUNNER_TEMP/nf-gate-engine"
+          npm --prefix "$RUNNER_TEMP/nf-gate-engine" ci
+          npx --prefix "$RUNNER_TEMP/nf-gate-engine" playwright install --with-deps chromium
+      - name: Install App & Custom UI Dependencies
         run: |
           npm ci
-          npx playwright install --with-deps chromium
-      - run: npm ci
-      - run: node "$GITHUB_WORKSPACE/.nf-gate-engine/bin/nf-gate.mjs" full --dir .
+          if [ -d "static" ]; then
+            for sub in static/*; do
+              if [ -f "$sub/package-lock.json" ]; then
+                npm --prefix "$sub" ci
+              elif [ -f "$sub/package.json" ]; then
+                npm --prefix "$sub" install
+              fi
+            done
+          fi
+      - run: node "$RUNNER_TEMP/nf-gate-engine/bin/nf-gate.mjs" full --dir .
       - if: always()
         uses: actions/upload-artifact@v4
         with:
           name: release-gate-report
           path: ${{ inputs.working-directory }}/.release-gate/
+          include-hidden-files: true
           if-no-files-found: ignore

@@ -20,28 +20,26 @@ jobs:
         working-directory: ${{ inputs.working-directory }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        with:
-          repository: maansinghsidhu/northfield-release-gates
-          path: .nf-gate-engine
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ inputs.node-version }}
-      - working-directory: .nf-gate-engine
+      - name: Install Northfield Release Gates Engine (Outside Workspace)
         run: |
-          npm ci
-          npx playwright install --with-deps chromium
+          git clone --depth 1 https://github.com/maansinghsidhu/northfield-release-gates.git "$RUNNER_TEMP/nf-gate-engine"
+          npm --prefix "$RUNNER_TEMP/nf-gate-engine" ci
+          npx --prefix "$RUNNER_TEMP/nf-gate-engine" playwright install --with-deps chromium
       - run: |
           if [ -f "package-lock.json" ]; then npm ci; elif [ -f "package.json" ]; then npm install; fi
       - run: |
           if [ -f "firebase.json" ] && [ -d "android" ]; then
-            node "$GITHUB_WORKSPACE/.nf-gate-engine/bin/nf-gate.mjs" full --dir . --surface web-firebase
+            node "$RUNNER_TEMP/nf-gate-engine/bin/nf-gate.mjs" full --dir . --surface web-firebase
           else
-            node "$GITHUB_WORKSPACE/.nf-gate-engine/bin/nf-gate.mjs" full --dir .
+            node "$RUNNER_TEMP/nf-gate-engine/bin/nf-gate.mjs" full --dir .
           fi
       - if: always()
         uses: actions/upload-artifact@v4
         with:
           name: release-gate-report
           path: ${{ inputs.working-directory }}/.release-gate/
+          include-hidden-files: true
           if-no-files-found: ignore

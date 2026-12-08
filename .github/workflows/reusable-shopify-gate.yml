@@ -28,7 +28,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd pg_isready
+          --health-cmd "pg_isready -U postgres -d release_gate_test"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -36,28 +36,22 @@ jobs:
       - name: Checkout App Repository
         uses: actions/checkout@v4
 
-      - name: Checkout Northfield Release Gates Engine
-        uses: actions/checkout@v4
-        with:
-          repository: maansinghsidhu/northfield-release-gates
-          path: .nf-gate-engine
-
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: ${{ inputs.node-version }}
 
-      - name: Install Engine & Playwright Chromium
-        working-directory: .nf-gate-engine
+      - name: Install Northfield Release Gates Engine (Outside Workspace)
         run: |
-          npm ci
-          npx playwright install --with-deps chromium
+          git clone --depth 1 https://github.com/maansinghsidhu/northfield-release-gates.git "$RUNNER_TEMP/nf-gate-engine"
+          npm --prefix "$RUNNER_TEMP/nf-gate-engine" ci
+          npx --prefix "$RUNNER_TEMP/nf-gate-engine" playwright install --with-deps chromium
 
       - name: Install App Dependencies
         run: npm ci
 
       - name: Run Static & Dual-Prisma Parity Audit (Before Schema Swap)
-        run: node "$GITHUB_WORKSPACE/.nf-gate-engine/bin/nf-gate.mjs" audit --dir .
+        run: node "$RUNNER_TEMP/nf-gate-engine/bin/nf-gate.mjs" audit --dir .
 
       - name: Provision Real PostgreSQL 16 Schema (When schema.postgresql.prisma Exists)
         env:
@@ -81,7 +75,7 @@ jobs:
             export DATABASE_URL="file:./dev.sqlite"
             unset DATABASE_URL_PG
           fi
-          node "$GITHUB_WORKSPACE/.nf-gate-engine/bin/nf-gate.mjs" full --dir .
+          node "$RUNNER_TEMP/nf-gate-engine/bin/nf-gate.mjs" full --dir .
 
       - name: Upload Release Gate Report Artifact
         if: always()
@@ -89,4 +83,5 @@ jobs:
         with:
           name: release-gate-report
           path: ${{ inputs.working-directory }}/.release-gate/
+          include-hidden-files: true
           if-no-files-found: ignore

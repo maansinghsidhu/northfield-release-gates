@@ -210,6 +210,11 @@ export async function runFullGate(
     });
     lastVerdict = JSON.parse(fs.readFileSync(lastVerdictPath, "utf8"));
     console.log(`[nf-gate] ${target.relDir} -> ${lastVerdict.status} (${lastVerdictPath})`);
+    if (!targetOk) {
+      for (const f of allFindings.filter((x) => x.severity === "ERROR")) {
+        console.error(`  [ERROR] ${f.ruleId} (${f.file}): ${f.message}`);
+      }
+    }
   }
 
   return { ok: overallOk, verdictPath: lastVerdictPath, verdict: lastVerdict };
