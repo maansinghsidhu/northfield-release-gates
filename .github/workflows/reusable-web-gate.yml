@@ -1,0 +1,47 @@
+name: Reusable Web & SaaS Iframe Release Gate
+
+on:
+  workflow_call:
+    inputs:
+      node-version:
+        required: false
+        type: string
+        default: "22"
+      working-directory:
+        required: false
+        type: string
+        default: "."
+
+jobs:
+  web-release-gate:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: maansinghsidhu/northfield-release-gates
+          path: .nf-gate-engine
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node-version }}
+      - working-directory: .nf-gate-engine
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - run: |
+          if [ -f "package-lock.json" ]; then npm ci; elif [ -f "package.json" ]; then npm install; fi
+      - run: |
+          if [ -f "firebase.json" ] && [ -d "android" ]; then
+            node "$GITHUB_WORKSPACE/.nf-gate-engine/bin/nf-gate.mjs" full --dir . --surface web-firebase
+          else
+            node "$GITHUB_WORKSPACE/.nf-gate-engine/bin/nf-gate.mjs" full --dir .
+          fi
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-gate-report
+          path: ${{ inputs.working-directory }}/.release-gate/
+          if-no-files-found: ignore

@@ -1,0 +1,33 @@
+name: Reusable Apify Actor Release Gate
+
+on:
+  workflow_call:
+    inputs:
+      node-version:
+        required: false
+        type: string
+        default: "22"
+
+jobs:
+  apify-release-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: maansinghsidhu/northfield-release-gates
+          path: .nf-gate-engine
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node-version }}
+      - working-directory: .nf-gate-engine
+        run: npm ci
+      - run: |
+          if [ -f "package-lock.json" ]; then npm ci; elif [ -f "package.json" ]; then npm install; fi
+      - run: node "$GITHUB_WORKSPACE/.nf-gate-engine/bin/nf-gate.mjs" full --dir .
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-gate-report
+          path: .release-gate/
+          if-no-files-found: ignore

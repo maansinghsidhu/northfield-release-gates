@@ -1,0 +1,11 @@
+name: Northfield Release Gate
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  release-gate:
+    uses: maansinghsidhu/northfield-release-gates/.github/workflows/reusable-android-gate.yml@main

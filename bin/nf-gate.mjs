@@ -4,7 +4,14 @@ import { detectProject } from "../src/detect.mjs";
 import { verifyVerdict } from "../src/verdict.mjs";
 
 function parseArgs(argv) {
-  const args = { cmd: argv[2] || "help", dir: process.cwd(), target: null, surface: null, url: null, skipBuild: false };
+  const first = argv[2] || "help";
+  const initialCmd =
+    first === "--version" || first === "-v"
+      ? "version"
+      : first === "--help" || first === "-h"
+        ? "help"
+        : first;
+  const args = { cmd: initialCmd, dir: process.cwd(), target: null, surface: null, url: null, skipBuild: false };
   for (let i = 3; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--dir" && argv[i + 1]) args.dir = path.resolve(argv[++i]);

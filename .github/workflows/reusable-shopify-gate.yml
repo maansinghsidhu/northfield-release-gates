@@ -1,0 +1,92 @@
+name: Reusable Shopify Release Gate
+
+on:
+  workflow_call:
+    inputs:
+      node-version:
+        required: false
+        type: string
+        default: "22"
+      working-directory:
+        required: false
+        type: string
+        default: "."
+
+jobs:
+  shopify-release-gate:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: release_gate_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Checkout App Repository
+        uses: actions/checkout@v4
+
+      - name: Checkout Northfield Release Gates Engine
+        uses: actions/checkout@v4
+        with:
+          repository: maansinghsidhu/northfield-release-gates
+          path: .nf-gate-engine
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node-version }}
+
+      - name: Install Engine & Playwright Chromium
+        working-directory: .nf-gate-engine
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: Install App Dependencies
+        run: npm ci
+
+      - name: Run Static & Dual-Prisma Parity Audit (Before Schema Swap)
+        run: node "$GITHUB_WORKSPACE/.nf-gate-engine/bin/nf-gate.mjs" audit --dir .
+
+      - name: Provision Real PostgreSQL 16 Schema (When schema.postgresql.prisma Exists)
+        env:
+          DATABASE_URL: "postgresql://postgres:postgres@localhost:5432/release_gate_test"
+        run: |
+          if [ -f "prisma/schema.postgresql.prisma" ]; then
+            cp prisma/schema.postgresql.prisma prisma/schema.prisma
+            npx prisma generate
+            npx prisma db push --accept-data-loss
+          elif [ -f "prisma/schema.prisma" ]; then
+            npx prisma generate
+            npx prisma db push
+          fi
+
+      - name: Run Typecheck, Unit Tests, Production Build & Full-Surface Playwright Iframe + Webhook Crawl
+        env:
+          DATABASE_URL: "postgresql://postgres:postgres@localhost:5432/release_gate_test"
+          DATABASE_URL_PG: "1"
+        run: |
+          if [ ! -f "prisma/schema.postgresql.prisma" ]; then
+            export DATABASE_URL="file:./dev.sqlite"
+            unset DATABASE_URL_PG
+          fi
+          node "$GITHUB_WORKSPACE/.nf-gate-engine/bin/nf-gate.mjs" full --dir .
+
+      - name: Upload Release Gate Report Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-gate-report
+          path: ${{ inputs.working-directory }}/.release-gate/
+          if-no-files-found: ignore
