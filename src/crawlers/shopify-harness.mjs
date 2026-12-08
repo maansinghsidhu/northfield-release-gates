@@ -257,6 +257,7 @@ export async function crawlShopifyServer({
     });
 
     const page = await context.newPage();
+    const pendingReads = [];
     page.on("pageerror", (err) => {
       failures.push({
         kind: "PAGE_ERROR",
@@ -265,35 +266,38 @@ export async function crawlShopifyServer({
       });
     });
 
-    page.on("response", async (resp) => {
-      const u = resp.url();
-      if (!u.startsWith(baseUrl)) return;
-      const status = resp.status();
-      if (status >= 400) {
-        failures.push({
-          kind: "HTTP_ERROR",
-          url: u.replace(baseUrl, ""),
-          status,
-          detail: `${resp.request().method()} ${u.replace(baseUrl, "")} returned HTTP ${status}`,
-        });
-        return;
-      }
-      const ct = (resp.headers()["content-type"] || "").toLowerCase();
-      if (ct.includes("text/html") || ct.includes("application/json") || ct.includes("text/x-script")) {
-        try {
-          const body = await resp.text();
-          if (body.length < 512_000 && ERROR_BOUNDARY_RE.test(body)) {
-            failures.push({
-              kind: "ERROR_BOUNDARY_RESPONSE",
-              url: u.replace(baseUrl, ""),
-              status,
-              detail: `Response from ${resp.request().method()} ${u.replace(baseUrl, "")} contained ErrorBoundary crash text.`,
-            });
-          }
-        } catch {
-          // ignore streaming/disposed body reads
+    page.on("response", (resp) => {
+      const p = (async () => {
+        const u = resp.url();
+        if (!u.startsWith(baseUrl)) return;
+        const status = resp.status();
+        if (status >= 400) {
+          failures.push({
+            kind: "HTTP_ERROR",
+            url: u.replace(baseUrl, ""),
+            status,
+            detail: `${resp.request().method()} ${u.replace(baseUrl, "")} returned HTTP ${status}`,
+          });
+          return;
         }
-      }
+        const ct = (resp.headers()["content-type"] || "").toLowerCase();
+        if (ct.includes("text/html") || ct.includes("application/json") || ct.includes("text/x-script")) {
+          try {
+            const body = await resp.text();
+            if (body.length < 512_000 && ERROR_BOUNDARY_RE.test(body)) {
+              failures.push({
+                kind: "ERROR_BOUNDARY_RESPONSE",
+                url: u.replace(baseUrl, ""),
+                status,
+                detail: `Response from ${resp.request().method()} ${u.replace(baseUrl, "")} contained ErrorBoundary crash text.`,
+              });
+            }
+          } catch {
+            // ignore streaming/disposed body reads
+          }
+        }
+      })();
+      pendingReads.push(p);
     });
 
     // 1. Entry navigation with ?id_token=...
@@ -346,7 +350,7 @@ export async function crawlShopifyServer({
       }
 
       // Click safe submit/action buttons (skip external OAuth/billing redirects or destructive deletes on first pass)
-      const buttons = await page.locator("button:visible, [role='button']:visible").all();
+      const buttons = await page.locator("button:visible, [role='button']:visible, input[type='submit']:visible").all();
       for (const btn of buttons.slice(0, 10)) {
         try {
           const label = ((await btn.textContent()) || "").trim();
@@ -409,6 +413,7 @@ export async function crawlShopifyServer({
       await scenariosFn({ page, baseUrl, shop, entryUrl });
     }
 
+    await Promise.allSettled(pendingReads);
     await context.close();
   } finally {
     await browser.close();

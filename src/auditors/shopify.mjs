@@ -70,35 +70,42 @@ export function auditShopify(targetDir) {
     });
   }
 
-  // 3. Native lowercase <form method="post"> inside embedded app routes (bypasses App Bridge fetch Bearer token -> HTTP 400!)
-  const routeDir = path.join(targetDir, "app", "routes");
-  if (fs.existsSync(routeDir)) {
-    const routeFiles = fs.readdirSync(routeDir).filter((n) => /^app([._].*)?\.(tsx|jsx)$/.test(n));
-    for (const rf of routeFiles) {
-      const txt = fs.readFileSync(path.join(routeDir, rf), "utf8");
-      if (/<form\b[^>]*\bmethod\s*=\s*["']?post["']?/i.test(txt) && /<form\b/.test(txt)) {
-        // Check strictly for lowercase `<form` with method=post (not uppercase `<Form`)
-        const matches = txt.match(/<form\b[^>]*>/g) || [];
-        if (matches.some((tag) => /\bmethod\s*=\s*["']?post["']?/i.test(tag))) {
-          findings.push({
-            severity: "ERROR",
-            surface: "shopify",
-            ruleId: "SHOPIFY_NATIVE_FORM_POST",
-            file: `app/routes/${rf}`,
-            message:
-              "Native HTML <form method='post'> in embedded Shopify route bypasses App Bridge window.fetch Bearer JWT injection and causes HTTP 400 in cross-origin Admin iframes. Use React Router <Form>, <fetcher.Form>, or useSubmit.",
-          });
-        }
+  // 3. Native lowercase <form method="post"> inside embedded app routes/components (bypasses App Bridge fetch Bearer token -> HTTP 400!)
+  const appDir = path.join(targetDir, "app");
+  if (fs.existsSync(appDir)) {
+    const jsxFiles = walkSourceFiles(appDir, { includeTests: false }).filter((f) => /\.(tsx|jsx)$/.test(f.rel));
+    for (const jf of jsxFiles) {
+      const txt = fs.readFileSync(jf.full, "utf8");
+      const matches = txt.match(/<form\b[^>]*>/g) || [];
+      if (matches.some((tag) => /\bmethod\s*=\s*["']?post["']?/i.test(tag))) {
+        findings.push({
+          severity: "ERROR",
+          surface: "shopify",
+          ruleId: "SHOPIFY_NATIVE_FORM_POST",
+          file: `app/${jf.rel}`,
+          message:
+            "Native HTML <form method='post'> in embedded Shopify code bypasses App Bridge window.fetch Bearer JWT injection and causes HTTP 400 in cross-origin Admin iframes. Use React Router <Form>, <fetcher.Form>, or useSubmit.",
+        });
       }
     }
   }
 
-  // 4. App Bridge v4 script check in app/root.tsx or app/routes/app.tsx
-  const rootFile = path.join(targetDir, "app", "root.tsx");
-  const appLayoutFile = path.join(targetDir, "app", "routes", "app.tsx");
-  const rootTxt = (fs.existsSync(rootFile) ? fs.readFileSync(rootFile, "utf8") : "") +
-    (fs.existsSync(appLayoutFile) ? fs.readFileSync(appLayoutFile, "utf8") : "");
-  if (rootTxt && !rootTxt.includes("shopifycloud/app-bridge.js") && !rootTxt.includes("@shopify/shopify-app-react-router/react")) {
+  // 4. App Bridge v4 script check in app/root.{tsx,jsx} or app/routes/app.{tsx,jsx}
+  const rootCandidates = [
+    path.join(targetDir, "app", "root.tsx"),
+    path.join(targetDir, "app", "root.jsx"),
+    path.join(targetDir, "app", "routes", "app.tsx"),
+    path.join(targetDir, "app", "routes", "app.jsx"),
+  ];
+  const rootTxt = rootCandidates
+    .filter((p) => fs.existsSync(p))
+    .map((p) => fs.readFileSync(p, "utf8"))
+    .join("\n");
+  if (
+    rootTxt &&
+    !rootTxt.includes("shopifycloud/app-bridge.js") &&
+    !rootTxt.includes("@shopify/shopify-app-react-router/react")
+  ) {
     findings.push({
       severity: "ERROR",
       surface: "shopify",
@@ -108,7 +115,7 @@ export function auditShopify(targetDir) {
     });
   }
 
-  // 5. Dual Prisma Schema Drift (schema.prisma vs schema.postgresql.prisma)
+  // 5. Dual Prisma Schema Drift (schema.prisma vs schema.postgresql.prisma — models, fields, AND field types)
   const sqliteSchema = path.join(targetDir, "prisma", "schema.prisma");
   const pgSchema = path.join(targetDir, "prisma", "schema.postgresql.prisma");
   if (fs.existsSync(sqliteSchema) && fs.existsSync(pgSchema)) {
@@ -134,6 +141,14 @@ export function auditShopify(targetDir) {
             ruleId: "SHOPIFY_PRISMA_DUAL_SCHEMA_DRIFT",
             file: "prisma/schema.postgresql.prisma",
             message: `Field '${modelName}.${fName}' (${fType}) exists in schema.prisma but is missing in schema.postgresql.prisma.`,
+          });
+        } else if (pgFields.get(fName) !== fType) {
+          findings.push({
+            severity: "ERROR",
+            surface: "shopify",
+            ruleId: "SHOPIFY_PRISMA_DUAL_SCHEMA_DRIFT",
+            file: "prisma/schema.postgresql.prisma",
+            message: `Field '${modelName}.${fName}' type mismatch: '${fType}' in schema.prisma vs '${pgFields.get(fName)}' in schema.postgresql.prisma.`,
           });
         }
       }

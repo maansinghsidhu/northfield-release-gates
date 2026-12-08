@@ -80,7 +80,7 @@ test("writeVerdict and verifyVerdict enforce hybrid surface isolation, liveProbe
   fs.writeFileSync(path.join(dir, "app.ts"), "console.log('ok');\n");
 
   writeVerdict(dir, {
-    status: "PASS",
+    status: "PARTIAL",
     surfaces: { "web-firebase": "PASS", android: "SKIPPED" },
     gates: { audit: "PASS", build: "PASS", crawl: "PASS" },
     summary: "Web surface verified",
@@ -88,6 +88,9 @@ test("writeVerdict and verifyVerdict enforce hybrid surface isolation, liveProbe
 
   const webCheck = verifyVerdict(dir, { requiredSurface: "web-firebase" });
   assert.equal(webCheck.ok, true);
+
+  const wildcardCheck = verifyVerdict(dir);
+  assert.equal(wildcardCheck.ok, false);
 
   const androidCheck = verifyVerdict(dir, { requiredSurface: "android" });
   assert.equal(androidCheck.ok, false);

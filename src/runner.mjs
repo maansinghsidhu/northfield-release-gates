@@ -7,6 +7,7 @@ import { runLiveProbe } from "./crawlers/live-probe.mjs";
 import { runGenericWebCrawl } from "./crawlers/playwright-crawler.mjs";
 import { runShopifyTargetCrawl } from "./crawlers/shopify-harness.mjs";
 import { detectProject } from "./detect.mjs";
+import { computeTreeFingerprint } from "./fingerprint.mjs";
 import { writeVerdict } from "./verdict.mjs";
 
 const PKG_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -108,10 +109,24 @@ export async function runFullGate(
     const activeSurfaces = surface ? target.surfaces.filter((s) => s === surface) : target.surfaces;
     if (activeSurfaces.length === 0) continue;
 
+    const currentFp = computeTreeFingerprint(target.dir);
+    const prevVerdictPath = path.join(target.dir, ".release-gate", "verdict.json");
+    let prevSameTree = null;
+    if (fs.existsSync(prevVerdictPath)) {
+      try {
+        const parsedPrev = JSON.parse(fs.readFileSync(prevVerdictPath, "utf8"));
+        if (parsedPrev.treeFingerprint === currentFp.hash) prevSameTree = parsedPrev;
+      } catch {
+        // ignore corrupt prior verdict
+      }
+    }
+
     const allFindings = [];
     const surfaceStatuses = {};
     for (const s of target.surfaces) {
-      surfaceStatuses[s] = activeSurfaces.includes(s) ? "PASS" : "SKIPPED";
+      if (activeSurfaces.includes(s)) surfaceStatuses[s] = "PASS";
+      else if (prevSameTree?.surfaces?.[s]) surfaceStatuses[s] = prevSameTree.surfaces[s];
+      else surfaceStatuses[s] = "SKIPPED";
     }
 
     // Gate 1: Static Audit
@@ -175,20 +190,23 @@ export async function runFullGate(
         .every(([, st]) => st === "PASS") &&
       (!liveProbe || liveProbe.status === "PASS");
 
+    const allSurfacesPassed = Object.values(surfaceStatuses).every((st) => st === "PASS");
+    const isFullRun = mode === "full" && !skipBuild && allSurfacesPassed;
+
     if (!targetOk) overallOk = false;
 
     lastVerdictPath = writeVerdict(target.dir, {
-      status: targetOk ? "PASS" : "FAIL",
+      status: !targetOk ? "FAIL" : isFullRun ? "PASS" : "PARTIAL",
       surfaces: surfaceStatuses,
       gates: {
         audit: auditRes.ok ? "PASS" : "FAIL",
         build: buildStatus,
         crawl: crawlStatus,
       },
-      liveProbe,
+      liveProbe: liveProbe || prevSameTree?.liveProbe || null,
       metrics,
       findings: allFindings,
-      summary: `${target.relDir}: ${targetOk ? "ALL GATES PASSED" : `${allFindings.filter((f) => f.severity === "ERROR").length} blocking error(s) found`}`,
+      summary: `${target.relDir}: ${!targetOk ? `${allFindings.filter((f) => f.severity === "ERROR").length} blocking error(s) found` : isFullRun ? "ALL GATES PASSED" : `PARTIAL PASS (mode=${mode})`}`,
     });
     lastVerdict = JSON.parse(fs.readFileSync(lastVerdictPath, "utf8"));
     console.log(`[nf-gate] ${target.relDir} -> ${lastVerdict.status} (${lastVerdictPath})`);
@@ -206,13 +224,19 @@ export async function runCliCommand(args) {
   if (args.cmd === "probe") {
     if (!args.url) throw new Error("--url <https://...> is required for 'nf-gate probe'");
     const pr = await runLiveProbe(args.url, { surface: args.surface || "shopify" });
-    // If verdict.json already exists, merge liveProbe result into it while re-verifying tree fingerprint
     const existingPath = path.join(args.dir, ".release-gate", "verdict.json");
     if (fs.existsSync(existingPath)) {
       const prev = JSON.parse(fs.readFileSync(existingPath, "utf8"));
+      const liveFp = computeTreeFingerprint(args.dir);
+      if (prev.treeFingerprint !== liveFp.hash) {
+        console.error(
+          "[nf-gate] Source files changed since last 'nf-gate full' run (treeFingerprint mismatch). Refusing to stamp liveProbe over stale verdict — re-run 'nf-gate full' first.",
+        );
+        return false;
+      }
       writeVerdict(args.dir, {
         ...prev,
-        status: prev.status === "PASS" && pr.ok ? "PASS" : "FAIL",
+        status: prev.status === "PASS" && pr.ok ? "PASS" : prev.status === "PARTIAL" && pr.ok ? "PARTIAL" : "FAIL",
         liveProbe: { status: pr.ok ? "PASS" : "FAIL", url: pr.url, checks: pr.checks },
       });
     }

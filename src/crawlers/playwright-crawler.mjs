@@ -130,13 +130,17 @@ export async function runGenericWebCrawl(targetDir) {
       failures.push({ kind: "ERROR_BOUNDARY_DOM", url: "/", detail: bodyTxt.slice(0, 140) });
     }
 
-    const buttons = await page.locator("button:visible, [role='button']:visible").all();
-    for (const btn of buttons.slice(0, 6)) {
+    const buttons = await page.locator("button:visible, [role='button']:visible, input[type='submit']:visible").all();
+    for (const btn of buttons.slice(0, 8)) {
       try {
         if (await btn.isDisabled()) continue;
         actionsExecuted++;
         await btn.click({ timeout: 2500 });
-        await page.waitForTimeout(120);
+        await page.waitForTimeout(150);
+        const postTxt = (await page.textContent("body")) || "";
+        if (ERROR_BOUNDARY_RE.test(postTxt)) {
+          failures.push({ kind: "ERROR_BOUNDARY_DOM", url: page.url(), detail: postTxt.slice(0, 140) });
+        }
       } catch {
         // ignore transient UI close
       }

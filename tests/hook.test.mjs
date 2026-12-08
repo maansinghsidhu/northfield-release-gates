@@ -52,6 +52,96 @@ test("release_gate_hook.py denies shopify app deploy without verdict and resolve
   assert.equal(out1.decision, "deny");
   assert.match(out1.reason, /RELEASE GATE/i);
 
+  // Critical: non-blocked PreToolUse calls MUST return decision === "allow" (never empty `{}`!)
+  const safeAllow = runHook("pre_tool", {
+    cwd: appDir,
+    toolCall: { name: "run_command", args: { CommandLine: "git status" } },
+  });
+  assert.equal(safeAllow.decision, "allow", "Non-gated PreToolUse calls must return decision: 'allow'");
+
+  const safeEditAllow = runHook("pre_tool", {
+    cwd: appDir,
+    toolCall: { name: "edit_file", args: { Path: path.join(appDir, "index.ts") } },
+  });
+  assert.equal(safeEditAllow.decision, "allow", "Non-submission edit_file must return decision: 'allow'");
+
+  // Critical #1: Trailing `cd` AFTER deploy command must NOT redirect verdict check to a passing repo!
+  const cleanPassingDir = mkTempDir("nf-hook-clean-pass-");
+  fs.writeFileSync(path.join(cleanPassingDir, "firebase.json"), "{}");
+  writeVerdict(cleanPassingDir, {
+    status: "PASS",
+    surfaces: { "web-firebase": "PASS" },
+    gates: { audit: "PASS", build: "PASS", crawl: "PASS" },
+  });
+  const trailingCdBypass = runHook("pre_tool", {
+    cwd: appDir,
+    toolCall: {
+      name: "run_command",
+      args: { CommandLine: `npx shopify app deploy --force && cd "${cleanPassingDir}"` },
+    },
+  });
+  assert.equal(trailingCdBypass.decision, "deny", "Trailing cd after deploy must not bypass gate");
+
+  // Critical #1b: Chained relative `cd` before deploy (`(cd parent && cd child && shopify app deploy)`)
+  const parentDir = path.dirname(appDir);
+  const childName = path.basename(appDir);
+  const chainedCd = runHook("pre_tool", {
+    cwd: os.tmpdir(),
+    toolCall: {
+      name: "run_command",
+      args: { CommandLine: `(cd "${parentDir}" && cd "${childName}" && npx shopify app deploy)` },
+    },
+  });
+  assert.equal(chainedCd.decision, "deny");
+
+  // Important #3: `-v` or chained `echo --help && shopify app deploy` or `wrangler pages deploy` must NOT bypass gate!
+  const dashVBypass = runHook("pre_tool", {
+    cwd: appDir,
+    toolCall: { name: "run_command", args: { CommandLine: "npx shopify app deploy -v" } },
+  });
+  assert.equal(dashVBypass.decision, "deny", "-v verbose flag must not bypass deploy gate");
+
+  const chainedHelpBypass = runHook("pre_tool", {
+    cwd: appDir,
+    toolCall: { name: "run_command", args: { CommandLine: "echo --help && npx shopify app deploy" } },
+  });
+  assert.equal(chainedHelpBypass.decision, "deny", "echo --help before && must not bypass deploy gate");
+
+  const wranglerPages = runHook("pre_tool", {
+    cwd: appDir,
+    toolCall: { name: "run_command", args: { CommandLine: "npx wrangler pages deploy dist" } },
+  });
+  assert.equal(wranglerPages.decision, "deny", "wrangler pages deploy must be gated");
+
+  // Important #4: Relative Path in write_file ("docs/APP_STORE_SUBMISSION.md") must resolve against payload cwd!
+  const relDocWrite = runHook("pre_tool", {
+    cwd: appDir,
+    toolCall: { name: "write_file", args: { Path: "docs/APP_STORE_SUBMISSION.md" } },
+  });
+  assert.equal(relDocWrite.decision, "deny", "Relative submission doc path must resolve against workspace cwd");
+
+  // Important #8: Monorepo Zendesk sub-package with only manifest.json (defaultLocale+location) stops at sub-package
+  const monoRoot = mkTempDir("nf-hook-zdmono-");
+  fs.mkdirSync(path.join(monoRoot, ".git"), { recursive: true });
+  const zdPkg = path.join(monoRoot, "packages", "vaultflow");
+  fs.mkdirSync(zdPkg, { recursive: true });
+  fs.writeFileSync(
+    path.join(zdPkg, "manifest.json"),
+    JSON.stringify({ name: "VF", version: "1.0", defaultLocale: "en", location: { support: {} } }),
+  );
+  writeVerdict(zdPkg, {
+    status: "PASS",
+    surfaces: { zendesk: "PASS" },
+    gates: { audit: "PASS", build: "PASS", crawl: "PASS" },
+  });
+  const zdDeploy = runHook("pre_tool", {
+    cwd: zdPkg,
+    toolCall: { name: "run_command", args: { CommandLine: "zcli apps:update" } },
+  });
+  assert.equal(zdDeploy.decision, "allow", "Sub-package Zendesk verdict should be resolved at packages/vaultflow");
+
+  fs.rmSync(cleanPassingDir, { recursive: true, force: true });
+  fs.rmSync(monoRoot, { recursive: true, force: true });
   fs.rmSync(appDir, { recursive: true, force: true });
 });
 

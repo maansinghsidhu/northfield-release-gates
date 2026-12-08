@@ -31,17 +31,17 @@ test("Shopify auditor flags native <form method='post'>, missing write_app_proxy
     ].join("\n"),
   );
 
-  fs.mkdirSync(path.join(dir, "app", "routes"), { recursive: true });
+  fs.mkdirSync(path.join(dir, "app", "components"), { recursive: true });
   fs.writeFileSync(
-    path.join(dir, "app", "routes", "app.packaging.tsx"),
-    `export default function Packaging() { return <form method="post"><button type="submit">Save</button></form>; }`,
+    path.join(dir, "app", "components", "BoxModal.tsx"),
+    `export function BoxModal() { return <form method="post"><button type="submit">Save</button></form>; }`,
   );
   fs.writeFileSync(path.join(dir, "Dockerfile"), 'HEALTHCHECK CMD curl -f https://badledger-123.us-central1.run.app/healthz\n');
 
   fs.mkdirSync(path.join(dir, "prisma"), { recursive: true });
   fs.writeFileSync(
     path.join(dir, "prisma", "schema.prisma"),
-    `model ShopSettings {\n  id String @id\n  shop String @unique\n  newColumn String?\n}\n`,
+    `model ShopSettings {\n  id String @id\n  shop Int @unique\n}\n`,
   );
   fs.writeFileSync(
     path.join(dir, "prisma", "schema.postgresql.prisma"),

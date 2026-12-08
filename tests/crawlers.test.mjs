@@ -153,9 +153,45 @@ test("Shopify iframe harness catches HTTP 200 ErrorBoundary ('Unexpected Server 
       webhookPaths: ["/webhooks/fulfillments/create"],
     });
     assert.equal(res.ok, false);
+    assert.ok(
+      res.failures.some((f) => f.kind === "ERROR_BOUNDARY_RESPONSE" || f.kind === "ERROR_BOUNDARY_DOM"),
+      `Expected ERROR_BOUNDARY failure in ${JSON.stringify(res.failures)}`,
+    );
     assert.ok(res.failures.some((f) => f.kind === "WEBHOOK_IDEMPOTENCY_FAIL"), JSON.stringify(res.failures));
   } finally {
     await srv.close();
+  }
+});
+
+test("nf-gate probe refuses to re-stamp a stale verdict after source files changed (Critical #2)", async () => {
+  const fsMod = await import("node:fs");
+  const osMod = await import("node:os");
+  const pathMod = await import("node:path");
+  const { writeVerdict, verifyVerdict } = await import("../src/verdict.mjs");
+  const { runCliCommand } = await import("../src/runner.mjs");
+
+  const srv = await startFixtureShopifyApp({});
+  const dir = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), "nf-probe-stale-"));
+  try {
+    fsMod.writeFileSync(pathMod.join(dir, "shopify.app.toml"), 'client_id = "123"\n');
+    fsMod.writeFileSync(pathMod.join(dir, "app.tsx"), "export const v = 1;\n");
+    writeVerdict(dir, {
+      status: "PASS",
+      surfaces: { shopify: "PASS" },
+      gates: { audit: "PASS", build: "PASS", crawl: "PASS" },
+    });
+
+    // Edit source file AFTER nf-gate full
+    fsMod.writeFileSync(pathMod.join(dir, "app.tsx"), "export const v = 2;\n");
+
+    // Running nf-gate probe MUST NOT re-stamp PASS over a modified source tree!
+    const probeOk = await runCliCommand({ cmd: "probe", dir, url: srv.baseUrl, surface: "shopify" });
+    assert.equal(probeOk, false, "nf-gate probe must fail when existing verdict treeFingerprint is stale");
+    const check = verifyVerdict(dir, { requiredSurface: "shopify", requireLiveProbe: true });
+    assert.equal(check.ok, false);
+  } finally {
+    await srv.close();
+    fsMod.rmSync(dir, { recursive: true, force: true });
   }
 });
 
